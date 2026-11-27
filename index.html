@@ -243,7 +243,19 @@
     .task { cursor: pointer; }
     .task .tg { color: var(--sub); font-size: 12px; }
     /* 勉強: 記録 */
-    .study-day { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    /* 勉強: 記録(2026-11-27。今日/昨日を大きな2枚で選び、その日の合計がすぐ見える) */
+    .sdays { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .sday {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px;
+      border-radius: var(--radius-s); border: 1.5px solid var(--border); background: var(--chip); color: var(--text);
+      font: inherit; text-align: left; cursor: pointer; min-height: 64px;
+    }
+    .sday[aria-checked="true"] { border-color: var(--accent); background: var(--accent-pale); }
+    .sday-l { font-size: 13px; color: var(--sub); }
+    .sday-v { font-size: 22px; font-weight: 700; line-height: 1.2; }
+    .sday-v.none { color: var(--sub); font-size: 17px; font-weight: 600; }
+    .sday.ask .sday-v { color: var(--amber); }
+    .szero { width: 100%; margin-top: 8px; }
     .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
     .quick .chip { border-radius: 10px; font-weight: 600; min-height: 46px; padding: 6px 4px; }
     details.more { margin-top: 12px; }
@@ -389,22 +401,12 @@
         </summary>
         <div id="reviewHost"></div>
       </details>
-      <div class="card" id="studyCard">
-        <div class="card-h"><h2>勉強時間(直近7日)</h2><button class="help-btn" type="button" aria-label="説明" aria-expanded="false">?</button></div>
-        <p class="help" hidden>数えるのは授業以外の勉強です。薄い棒はその日に勉強できた時間、濃い部分が記録した時間。「昨日は何分?」は、昨日がまだ記録されていないときだけ出ます。</p>
-        <div class="study-head"><span class="big" id="studyTotal">—</span><span class="muted" id="studyRatio"></span></div>
-        <div class="sbars" id="studyBars" role="img" aria-label="直近7日の勉強時間"></div>
-        <p class="muted" id="studyToday" style="margin:6px 0 0"></p>
-        <div class="ask" id="studyAsk" hidden>
-          <p id="studyAskText" style="margin:0 0 8px"></p>
-          <div class="row" id="studyAskChips"></div>
-        </div>
-      </div>
       <div class="card">
         <div class="card-h"><h2>記録する</h2><button class="help-btn" type="button" aria-label="説明" aria-expanded="false">?</button></div>
-        <p class="help" hidden>あとからまとめて記録できます。授業は含めません。押すとすぐ送ります。</p>
-        <div class="study-day"><span class="muted">どの日?</span><div class="row" data-date-chips="study"></div></div>
+        <p class="help" hidden>今日か昨日を選んで、勉強した分を足していきます(授業は含めません)。押すとすぐ送ります。勉強しなかった日は「0分だった」で報告できます。</p>
+        <div class="sdays" id="studyDays" role="radiogroup" aria-label="どの日?"></div>
         <div class="quick" id="studyQuick"></div>
+        <button class="ghost szero" id="studyZero" type="button" hidden>0分だった</button>
         <details class="more">
           <summary>ほかの分・日付で記録</summary>
           <input type="date" id="studyDate" aria-label="勉強した日" style="margin-top:8px">
@@ -435,6 +437,13 @@
             <button class="ghost" id="timerDiscard" type="button" style="width:100%;margin-top:8px">捨てる</button>
           </div>
         </div>
+      </div>
+      <div class="card" id="studyCard">
+        <div class="card-h"><h2>勉強時間(直近7日)</h2><button class="help-btn" type="button" aria-label="説明" aria-expanded="false">?</button></div>
+        <p class="help" hidden>数えるのは授業以外の勉強です。薄い棒はその日に勉強できた時間、濃い部分が記録した時間。</p>
+        <div class="study-head"><span class="big" id="studyTotal">—</span><span class="muted" id="studyRatio"></span></div>
+        <div class="sbars" id="studyBars" role="img" aria-label="直近7日の勉強時間"></div>
+        <p class="muted" id="studyToday" style="margin:6px 0 0"></p>
       </div>
       <!-- 旧「ルーティン」(プロジェクトメモの # ルーティン)は 2026-11-11 に Opus のルーティーンへ移した(やることタブ) -->
     </section>

@@ -58,17 +58,20 @@
   const MAX_MEMO_TEXT = 4000;
   // 勉強時間(PC の予定表アプリ destinate_app/study_core.py と同じ上限。1回の記録は 0〜960 分)
   const MAX_STUDY_MINUTES = 16 * 60;
-  const STUDY_QUICK_MINUTES = [30, 60, 90, 120];
+  const STUDY_QUICK_MINUTES = [15, 30, 60, 90];
   // ルーティン(2026-10-07。PC の project/project_app/core/routines.py と同じ上限)
   const MAX_ROUTINE_KEY = 40;
   const MAX_ROUTINE_BACK_DAYS = 31;
   // ルーティーン(2026-11-11。Opus のルーティーンタブ。PC の kanban/kanban/routine_core.py と同じ上限)
   const MAX_HABIT_COUNT = 99;
   const MAX_HABIT_BACK_DAYS = 62;
-  const KIND_LABELS = { entry: "日記", sleep: "睡眠", expense: "出費", income: "収入", photo: "写真", task: "タスク", memo: "メモ", study: "勉強時間", routine: "ルーティン", habit: "ルーティーン" };
-  const KIND_EMOJI = { entry: "📔", sleep: "🛏️", expense: "💸", income: "💰", photo: "📷", task: "✅", memo: "📝", study: "📚", routine: "🔁", habit: "🔁" };
+  const KIND_LABELS = { entry: "日記", sleep: "睡眠", expense: "出費", income: "収入", photo: "写真", task: "タスク", memo: "メモ", study: "勉強時間", routine: "ルーティン", habit: "ルーティーン", review: "ふりかえり" };
+  const KIND_EMOJI = { entry: "📔", sleep: "🛏️", expense: "💸", income: "💰", photo: "📷", task: "✅", memo: "📝", study: "📚", routine: "🔁", habit: "🔁", review: "🧭" };
   // 送り先のフォルダ(OneDrive の「アプリ/Diarium Pocket/」の中)
-  const FOLDER_FOR = { task: "tasks", memo: "memos", study: "study", routine: "routine", habit: "habits" };
+  const FOLDER_FOR = { task: "tasks", memo: "memos", study: "study", routine: "routine", habit: "habits", review: "review" };
+  // 週次レビューの改善案への反応(2026-11-27。PC の launcher/weekly_review/feedback.py と同じ)
+  const REVIEW_STATUSES = { tried: "やってみた", unfit: "合わなかった", later: "まだ" };
+  const MAX_REVIEW_PROPOSALS = 3;
   const folderFor = (kind) => FOLDER_FOR[kind] || "inbox";
 
   const pad = (n) => String(n).padStart(2, "0");
@@ -142,6 +145,13 @@
 
   /** PC 側で弾かれる内容を、スマホで保存する前に知らせる。問題なければ null。 */
   function validate(kind, data, todayStr) {
+    if (kind === "review") {
+      // 週次レビューの改善案への反応。日付欄は無い(どの週の何番目の改善案か)
+      if (!data || !isValidDateStr(data.week_start) || new Date(`${data.week_start}T00:00:00`).getDay() !== 1) return "週の指定が正しくありません。";
+      if (!Number.isInteger(data.index) || data.index < 0 || data.index >= MAX_REVIEW_PROPOSALS) return "改善案の指定が正しくありません。";
+      if (!Object.prototype.hasOwnProperty.call(REVIEW_STATUSES, data.status)) return "反応の種類が正しくありません。";
+      return null;
+    }
     if (kind === "task") {
       // タスクは「いつ書いたか」だけが大事なので日付欄は無い。期限は未来でもよい。
       const text = String((data && data.text) || "").trim();
@@ -391,6 +401,11 @@
       const out = { routine: clean.routine, count: clean.count, date: clean.date, title: String(clean.title || "").slice(0, 80) };
       return { format: FORMAT, v: VERSION, id: id || newId(), kind, created_at: isoWithOffset(now), data: out };
     }
+    if (kind === "review") {
+      const out = { week_start: clean.week_start, index: clean.index, status: clean.status,
+        title: String(clean.title || "").slice(0, 80) };
+      return { format: FORMAT, v: VERSION, id: id || newId(), kind, created_at: isoWithOffset(now), data: out };
+    }
     if (kind === "study") {
       const out = { date: clean.date, minutes: clean.minutes };
       if (clean.source === "timer") out.source = "timer";
@@ -437,6 +452,9 @@
     if (record.kind === "habit") {
       return `${d.date.slice(5).replace("-", "/")} ${d.title || "ルーティーン"} を ${d.count}回に`;
     }
+    if (record.kind === "review") {
+      return `改善案「${d.title || d.index + 1}」: ${REVIEW_STATUSES[d.status] || d.status}`;
+    }
     if (record.kind === "study") {
       return `${d.date.slice(5).replace("-", "/")} に ${formatMinutes(d.minutes)}${d.source === "timer" ? "(計測)" : ""}`;
     }
@@ -447,7 +465,7 @@
     FORMAT, VERSION, MAX_TEXT_LENGTH, MAX_MEMO, MAX_AMOUNT, MOODS, EXPENSE_CATEGORIES, INCOME_CATEGORIES,
     EXPENSE_QUICK_AMOUNTS, INCOME_QUICK_AMOUNTS, SLEEP_QUALITY, KIND_LABELS, KIND_EMOJI,
     THEME_TAGS, PHOTO_MIMES, MAX_PHOTO_BYTES, MAX_TASK_TEXT, MAX_MEMO_TEXT, MAX_STUDY_MINUTES, STUDY_QUICK_MINUTES,
-    MAX_ROUTINE_KEY, MAX_ROUTINE_BACK_DAYS, MAX_HABIT_COUNT, MAX_HABIT_BACK_DAYS,
+    MAX_ROUTINE_KEY, MAX_ROUTINE_BACK_DAYS, MAX_HABIT_COUNT, MAX_HABIT_BACK_DAYS, REVIEW_STATUSES,
     folderFor, studyWindow, routineWindow, periodBounds, habitView, elapsedMinutes,
     DAY_START_HOUR, localDateStr, diaryDateStr, addDays, isoWithOffset, isValidDateStr, parseHHMM, sleepMinutes, formatMinutes,
     normalizeNumber, validate, newId, buildRecord, fileName, serialize, summarize,

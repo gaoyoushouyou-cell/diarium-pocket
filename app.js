@@ -23,7 +23,7 @@
 
   const C = window.PocketCore;
   const A = window.PocketAuth;
-  const APP_VERSION = "2026-11-18.1";
+  const APP_VERSION = "2026-11-27.1";
 
   const KEYS = {
     queue: "pocket.queue",
@@ -171,7 +171,7 @@
   const DIARY_DAY_KINDS = new Set(["entry", "sleep", "money", "photo"]);
   const prefs = Object.assign(
     {
-      bedTime: "", category: {}, lastTab: "todo", taskCategoryId: null, memoNoteId: null, studyAskDismissed: null, reviewSeen: null,
+      bedTime: "", category: {}, lastTab: "todo", taskCategoryId: null, memoNoteId: null, studyAskDismissed: null, reviewSeen: null, reviewFeedback: {},
       seg: { idea: "task", entry: "entry", life: "sleep" },
     },
     load(KEYS.prefs, {}),
@@ -596,31 +596,66 @@
     return true;
   }
 
-  const syncStudyDate = setupDateChips("study", () => {});
+  // どの日に足すか: 「今日」「昨日」の大きな2枚で選ぶ(それぞれの合計がそのまま見える)。
+  // それより前の日は「ほかの分・日付で記録」の日付で選ぶ。
+  let studyPick = "today";
+  function studyPickDate() { return studyPick === "yesterday" ? C.addDays(today(), -1) : today(); }
+  function syncStudyDate() {
+    const input = dateInputs.study;
+    input.max = today();
+    input.value = studyPickDate();
+  }
+  dateInputs.study.addEventListener("change", () => {
+    const v = dateInputs.study.value;
+    if (v === today()) studyPick = "today";
+    else if (v === C.addDays(today(), -1)) studyPick = "yesterday";
+    renderStudy();
+  });
+  // 日付欄で今日・昨日以外を選んでいるときは、その日に足す
+  function studyTargetDate() {
+    const v = dateInputs.study.value;
+    return C.isValidDateStr(v) && v <= today() ? v : studyPickDate();
+  }
+  syncStudyDate();
   C.STUDY_QUICK_MINUTES.forEach((m) => {
     const b = el("button", { class: "chip", type: "button", text: `+${m}分` });
-    b.addEventListener("click", () => saveStudy(dateInputs.study.value, m, null, $("studyError")));
+    b.addEventListener("click", () => saveStudy(studyTargetDate(), m, null, $("studyError")));
     $("studyQuick").append(b);
   });
+  $("studyZero").addEventListener("click", () => saveStudy(studyTargetDate(), 0, null, $("studyError")));
   function saveStudyInput() {
     const digits = C.normalizeNumber($("studyMinutes").value);
     if (!digits) { $("studyError").textContent = "分を数字で入力してください。"; return; }
-    if (saveStudy(dateInputs.study.value, Number(digits), null, $("studyError"))) $("studyMinutes").value = "";
+    if (saveStudy(studyTargetDate(), Number(digits), null, $("studyError"))) $("studyMinutes").value = "";
   }
   $("studySave").addEventListener("click", saveStudyInput);
   $("studyMinutes").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); saveStudyInput(); }
   });
 
-  // 昨日の分(未報告のときだけ。「あとで」でその日は聞かない)
-  [0].concat(C.STUDY_QUICK_MINUTES).forEach((m) => {
-    const b = el("button", { class: "chip", type: "button", text: `${m}分` });
-    b.addEventListener("click", () => saveStudy(C.addDays(today(), -1), m, null, $("studyError")));
-    $("studyAskChips").append(b);
-  });
-  const askLater = el("button", { class: "chip", type: "button", text: "あとで" });
-  askLater.addEventListener("click", () => { prefs.studyAskDismissed = today(); savePrefs(); renderStudy(); });
-  $("studyAskChips").append(askLater);
+  // 「昨日は何分?」の問いかけ(〜2026-11-26)は、昨日の札に「未報告」を出す形にまとめた
+  function renderStudyDays(w) {
+    const holder = $("studyDays");
+    holder.replaceChildren();
+    const t = today();
+    const target = studyTargetDate();
+    [["today", "今日", t], ["yesterday", "昨日", C.addDays(t, -1)]].forEach(([key, label, ds]) => {
+      const d = w.days.find((x) => x.date === ds);
+      const rep = d ? d.reported : null;
+      const none = rep === null || rep === undefined;
+      const value = none ? (key === "today" ? "まだ" : "未報告") : C.formatMinutes(rep);
+      const b = el("button", { class: "sday", type: "button", role: "radio", "aria-checked": String(target === ds) }, [
+        el("span", { class: "sday-l", text: `${label} ${shortDate(ds)}` }),
+        el("b", { class: "sday-v" + (none ? " none" : ""), text: value }),
+      ]);
+      if (key === "yesterday" && none && d && d.counted && !d.rest) b.classList.add("ask");
+      b.addEventListener("click", () => { studyPick = key; syncStudyDate(); renderStudy(); });
+      holder.append(b);
+    });
+    const sel = w.days.find((x) => x.date === target);
+    $("studyZero").hidden = !!(sel && sel.reported !== null && sel.reported !== undefined);
+    $("studyZero").textContent = `${shortDate(target)} は 0分だった`;
+  }
 
   function renderStudy() {
     const ob = outbox();
@@ -652,12 +687,7 @@
 
     $("studyToday").textContent = `今日 ${C.formatMinutes(w.todayReported)}`;
 
-    const y = C.addDays(t, -1);
-    const localY = studyLocal().some((r) => r.date === y);
-    const obY = st && Array.isArray(st.days) ? st.days.find((d) => d.date === y) : null;
-    const reportedY = !!(obY && obY.reported_minutes !== null && obY.reported_minutes !== undefined);
-    $("studyAsk").hidden = localY || reportedY || prefs.studyAskDismissed === t;
-    $("studyAskText").textContent = `昨日 ${shortDate(y)} は何分勉強しましたか?(0分でも大丈夫です)`;
+    renderStudyDays(w.days.some((d) => d.date === studyTargetDate()) ? w : C.studyWindow(st, studyLocal(), t, 31));
   }
 
   // ---------- 週次レビュー(2026-11-18。PC の Claude が書いたものを outbox で受け取って見るだけ) ----------
@@ -686,6 +716,51 @@
       (host.shadowRoot || host.attachShadow({ mode: "open" })).innerHTML = r.html;
       reviewShown = key;
     }
+    decorateReview(r);
+  }
+  // 改善案への反応(2026-11-27): やってみた / 合わなかった / まだ。押すと PC へ送り、次の週のレビューが読む。
+  // 表示は、この端末で押したもの(新しい方)→ PC に届いているもの の順に使う。
+  function reviewFeedbackOf(r, i) {
+    const mine = ((prefs.reviewFeedback || {})[r.week_start] || {})[i];
+    if (mine) return mine;
+    return (r.feedback || {})[String(i)] || null;
+  }
+  function decorateReview(r) {
+    const root = $("reviewHost").shadowRoot;
+    if (!root) return;
+    root.querySelectorAll(".pp[data-i]").forEach((pp) => {
+      const i = Number(pp.dataset.i);
+      let row = pp.querySelector(".fb");
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "fb";
+        Object.entries(C.REVIEW_STATUSES).forEach(([status, label]) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = label;
+          b.dataset.status = status;
+          b.addEventListener("click", () => sendReviewFeedback(r, i, status));
+          row.append(b);
+        });
+        pp.append(row);
+      }
+      const cur = reviewFeedbackOf(r, i);
+      row.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.status === cur)));
+    });
+  }
+  function sendReviewFeedback(r, i, status) {
+    if (reviewFeedbackOf(r, i) === status) return;
+    const p = (r.proposals || []).find((x) => x.index === i);
+    const ok = enqueue("review", { week_start: r.week_start, index: i, status, title: p ? p.title : "" },
+      { textContent: "" }, { quiet: true });
+    if (!ok) { toast("送れませんでした"); return; }
+    const all = Object.assign({}, prefs.reviewFeedback);
+    all[r.week_start] = Object.assign({}, all[r.week_start], { [i]: status });
+    // 古い週の分は持たない(直近の2週だけ)
+    prefs.reviewFeedback = Object.fromEntries(Object.keys(all).sort().slice(-2).map((k) => [k, all[k]]));
+    savePrefs();
+    toast(`「${C.REVIEW_STATUSES[status]}」を送りました`);
+    decorateReview(r);
   }
   $("reviewBox").addEventListener("toggle", () => {
     const r = reviewOf(outbox());
