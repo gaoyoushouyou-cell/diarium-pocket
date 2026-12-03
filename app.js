@@ -23,7 +23,7 @@
 
   const C = window.PocketCore;
   const A = window.PocketAuth;
-  const APP_VERSION = "2026-11-27.1";
+  const APP_VERSION = "2026-12-03.1";
 
   const KEYS = {
     queue: "pocket.queue",
@@ -40,6 +40,8 @@
     routineLocal: "pocket.routine.local",
     // ルーティーン(2026-11-11): 押した回数の控え(ルーティーンID・日付・回数・押した時刻。PC の記録と新しい方でまとめるため)
     habitLocal: "pocket.habit.local",
+    // 授業の回(2026-12-03): 送った出席・学習済みの控え(プロジェクト・操作・項目・ID・時刻。PC に入るまでマス目に重ねる。14日で消す)
+    frontLocal: "pocket.front.local",
   };
   const TABS = ["idea", "todo", "study", "project", "entry", "life", "send"];
   // 以前の版のタブ名 → 今のタブ(と切り替えの側)
@@ -1010,110 +1012,122 @@
   }
 
   // =====================================================================
-  // プロジェクト(進行中のプロジェクトの一番手前の項目。見るだけ)
-  // 1件1行(名前・一番手前の期日・進み具合・一番手前の項目)。一番手前の期日が近い順。
-  // 押すと系列ごとの一番手前と次の項目を開く。
+  // プロジェクト(2026-12-03 作り直し): 授業の回のマス目と「復習待ち」。
+  // PC(ランチャー)が書き出した grid を、期限の近い順に1件ずつ。押すと「次の授業」と復習待ちの回が開き、
+  // 「出席」「学習済み」を front/ フォルダへ送る(PC のカンバン・プロジェクトアプリ・ランチャーが確認なしで反映)。
+  // 送ったけれど PC にまだ入っていない分は、マス目に重ねて見せる(C.frontOverlay)。完了率・「遅れ」は出さない。
   // =====================================================================
   const openLanes = new Set();
-
-  // 一番手前の項目(系列があれば、待ちでない系列の一番手前のうち期日の最も早いもの)
-  function laneFront(ln) {
-    const branches = Array.isArray(ln.branches) ? ln.branches : [];
-    const fronts = branches.length > 1
-      ? branches.filter((b) => !b.waiting_for && b.front).map((b) => b.front)
-      : (ln.front ? [ln.front] : []);
-    const dated = fronts.filter((f) => f.date).sort((a, b) => a.date.localeCompare(b.date));
-    return dated[0] || fronts[0] || null;
-  }
-
-  // 期日のバッジ(過ぎていても責めない色で)
-  function frontBadge(date) {
-    if (!date) return null;
-    const t = today();
-    if (date < t) return el("span", { class: "late", text: `${shortDate(date)}・過ぎ` });
-    if (date === t) return el("span", { class: "due soon", text: "今日" });
-    if (date === C.addDays(t, 1)) return el("span", { class: "due", text: "明日" });
-    return el("span", { class: "due", text: shortDate(date) });
-  }
-
+  const FRONT_LOCAL_DAYS = 14;
   const laneName = (ln) => (ln.title || "(無題)").replace(/^\d+年[春夏秋冬]\s+/, "");
 
-  function laneBody(ln) {
-    const body = el("div", { class: "pj-body" });
-    const branches = Array.isArray(ln.branches) ? ln.branches : [];
-    const frontLine = (it) => el("div", { class: "br-front" }, [el("span", { text: stripLeadDate(it.text) }), frontBadge(it.date)]);
-    if (ln.kind === "明文化") {
-      body.append(el("div", { class: "br" }, [el("div", { class: "br-front" }, [el("span", { text: `次の一歩: ${ln.next_step || "(まだありません)"}` })])]));
-    } else if (branches.length > 1) {
-      branches.forEach((b) => {
-        const kids = [el("div", { class: "br-h" }, [
-          el("span", {}, [el("b", { text: b.name }), b.ahead ? el("span", { class: "ahead", text: "先取り" }) : null]),
-          el("span", { class: "prog", text: `${b.done}/${b.total}` }),
-        ])];
-        if (b.waiting_for) kids.push(el("div", { class: "br-next", text: `「${stripLeadDate(b.waiting_for)}」が済んだら始まります` }));
-        else if (b.front) {
-          kids.push(frontLine(b.front));
-          (b.next || []).slice(0, 1).forEach((n) => kids.push(el("div", { class: "br-next", text: `次: ${stripLeadDate(n.text)}` })));
-        } else kids.push(el("div", { class: "br-next", text: "この系列はすべて済み" }));
-        body.append(el("div", { class: "br" }, kids));
-      });
-    } else if (ln.front) {
-      const kids = [frontLine(ln.front)];
-      (ln.next || []).forEach((n) => kids.push(el("div", { class: "br-next", text: `次: ${stripLeadDate(n.text)}` })));
-      body.append(el("div", { class: "br" }, kids));
-    } else {
-      body.append(el("div", { class: "br-next", text: "すべて終わりました。" }));
-    }
-    return body;
+  function frontLocal() {
+    const list = load(KEYS.frontLocal, []);
+    return Array.isArray(list) ? list.filter((r) => r && typeof r.id === "string" && typeof r.item === "string") : [];
+  }
+
+  function saveFront(pj, action, cell, branch) {
+    const label = `${pj.short || pj.title} ${cell.text || ""}`.trim();
+    const data = { project: pj.id, action, item: cell.full, branch: branch || "", label };
+    const problem = C.validate("front", data, today());
+    if (problem) { toast(problem); return false; }
+    const rec = C.buildRecord("front", data, new Date());
+    if (!enqueueRecord(rec, { textContent: "" }, { quiet: true })) { toast("端末に保存できませんでした"); return false; }
+    const since = Date.now() - FRONT_LOCAL_DAYS * 86400000;
+    const list = frontLocal().filter((r) => Date.parse(r.at || "") >= since);
+    list.push({ id: rec.id, project: pj.id, action, item: cell.full, at: rec.created_at });
+    save(KEYS.frontLocal, list);
+    toast(`${cell.text || "その回"}を${C.FRONT_ACTIONS[action]}にしました`);
+    renderFront();
+    return true;
+  }
+
+  function gridCells(row) {
+    return el("div", { class: "gd-cells" + (row.kind === "task" ? " small" : "") },
+      (row.cells || []).map((c) => el("i", {
+        class: `gc ${c.state}${c.pending ? " pending" : ""}`,
+        title: `${c.date ? shortDate(c.date) + " " : ""}${c.text || ""}`,
+      })));
+  }
+
+  function lectureActions(pj) {
+    const box = el("div", { class: "pj-body" });
+    (pj.rows || []).forEach((row) => {
+      if (row.kind === "lecture") {
+        const cells = row.cells || [];
+        const next = cells.find((c) => c.state === "upcoming" || c.state === "missed");
+        if (row.branch) box.append(el("div", { class: "br-h" }, [el("b", { text: row.branch })]));
+        if (next) {
+          const a = el("button", { class: "chip", type: "button", text: "出席" });
+          a.addEventListener("click", () => saveFront(pj, "attend", next, row.branch));
+          const c = el("button", { class: "chip", type: "button", text: "学習済み" });
+          c.addEventListener("click", () => saveFront(pj, "check", next, row.branch));
+          box.append(el("div", { class: "br" }, [
+            el("div", { class: "br-h" }, [el("span", { text: "次の授業" }), next.date ? el("span", { class: next.state === "missed" ? "late" : "due", text: shortDate(next.date) }) : null]),
+            el("div", { class: "br-front" }, [el("span", { text: next.text || "" })]),
+            el("div", { class: "gd-btns" }, [a, c]),
+          ]));
+        }
+        cells.filter((x) => x.state === "attended").forEach((x) => {
+          const c = el("button", { class: "chip", type: "button", text: "学習済み" });
+          c.addEventListener("click", () => saveFront(pj, "check", x, row.branch));
+          box.append(el("div", { class: "gd-rev" }, [
+            el("span", { class: "clip", text: x.text || "" }),
+            x.date ? el("span", { class: "muted", text: shortDate(x.date) }) : null, c,
+          ]));
+        });
+      } else {
+        const nt = (row.cells || []).find((c) => c.state === "upcoming" || c.state === "late");
+        if (nt) box.append(el("div", { class: "br-next", text: `${row.branch ? row.branch + ": " : ""}${nt.text || ""}${nt.date ? "(" + shortDate(nt.date) + ")" : ""}` }));
+      }
+    });
+    box.append(el("p", { class: "muted rt-note", text: "取り消しは PC のカンバン(前線)で。" }));
+    return box;
   }
 
   function renderFront() {
     const box = $("frontList");
     box.replaceChildren();
-    $("frontTitle").textContent = "進行中のプロジェクト";
+    $("frontTitle").textContent = "授業と復習";
     const ob = outbox();
     const fr = ob && ob.front;
     if (!ob) {
-      box.append(el("p", { class: "muted", text: "PCでランチャーを起動すると、各プロジェクトの次の項目がここに届きます。" }));
+      box.append(el("p", { class: "muted", text: "PCでランチャーを起動すると、授業のマス目がここに届きます。" }));
       return;
     }
-    if (!fr || !fr.available) {
+    if (!fr || !fr.available || !fr.grid) {
       box.append(el("p", { class: "muted", text: `プロジェクトを読めませんでした(${(fr && fr.reason) || "PCのアプリが古いかもしれません"})。` }));
       return;
     }
-    const lanes = Array.isArray(fr.lanes) ? fr.lanes : [];
-    if (!lanes.length) box.append(el("p", { class: "muted", text: "進行中のプロジェクトはありません。" }));
-    else $("frontTitle").textContent = `進行中のプロジェクト ${lanes.length}件`;
-    // 一番手前の期日が近い順(期日の無いものは後ろ。同じなら PC の順のまま)
-    const rows = lanes.map((ln) => ({ ln, f: laneFront(ln) })).sort((a, b) => {
-      const da = a.f && a.f.date, db = b.f && b.f.date;
-      if (da && db) return da.localeCompare(db);
-      return da ? -1 : db ? 1 : 0;
-    });
-    rows.forEach(({ ln, f }) => {
-      const key = ln.id || ln.title;
-      const branches = Array.isArray(ln.branches) ? ln.branches : [];
-      let item;
-      if (ln.kind === "明文化") item = `次の一歩: ${ln.next_step || "(まだありません)"}`;
-      else if (f) item = stripLeadDate(f.text) + (branches.length > 1 ? `  ほか${branches.length - 1}系列` : "");
-      else item = "すべて終わりました。";
+    const g = C.frontOverlay(fr.grid, frontLocal(), fr.front_record_ids || [], today());
+    const sug = g.suggestion;
+    box.append(el("div", { class: "gd-next", text: sug ? `次は ${sug.project} ${sug.text || ""} を復習` : "復習待ちの回はありません" }));
+    box.append(el("div", { class: "gd-sum muted", text: `復習待ち ${g.review_total}回 ・ 今週の授業 ${g.week_lectures || 0}回` }));
+    box.append(el("div", { class: "gd-legend muted" }, [
+      el("i", { class: "gc learned" }), "学習済み", el("i", { class: "gc attended" }), "出席のみ",
+      el("i", { class: "gc missed" }), "日付を過ぎた", el("i", { class: "gc upcoming" }), "これから",
+    ]));
+    if (!g.projects.length) box.append(el("p", { class: "muted", text: "進行中のプロジェクトはありません。" }));
+    g.projects.forEach((pj) => {
+      const key = pj.id;
       const open = openLanes.has(key);
       const node = el("div", { class: "pj" + (open ? " open" : "") });
+      const left = pj.days_left;
       const row = el("button", { class: "pj-row", type: "button", "aria-expanded": String(open) }, [
-        el("span", { class: "pj-name clip", text: laneName(ln) }),
+        el("span", { class: "pj-name clip", text: pj.short || laneName(pj) }),
         el("span", { class: "pj-meta" }, [
-          f ? frontBadge(f.date) : null,
-          ln.total ? el("span", { class: "prog", text: `${ln.done}/${ln.total}` }) : null,
+          pj.review ? el("span", { class: "due today", text: `復習待ち ${pj.review}` }) : null,
+          left !== null && left !== undefined ? el("span", { class: "prog", text: left >= 0 ? `あと${left}日` : "期限後" }) : null,
           el("span", { class: "caret", "aria-hidden": "true", text: "▶" }),
         ]),
-        el("span", { class: "pj-item clip", text: item }),
+        el("span", { class: "gd-rows" }, (pj.rows || []).map(gridCells)),
       ]);
       row.addEventListener("click", () => {
         if (openLanes.has(key)) openLanes.delete(key); else openLanes.add(key);
         renderFront();
       });
       node.append(row);
-      if (open) node.append(laneBody(ln));
+      if (open) node.append(lectureActions(pj));
       box.append(node);
     });
   }
@@ -1839,6 +1853,6 @@
     showTab, renderRoutines,
     enqueue: (k, d) => enqueue(k, d, { textContent: "" }),
     studyLocal, saveStudy: (d, m, s) => saveStudy(d, m, s, { textContent: "" }), renderStudy, renderTimer,
-    renderFront, timerState, stopTimer, routineLocal, saveRoutine, habitLocal, saveHabit, renderHabits,
+    renderFront, frontLocal, saveFront, timerState, stopTimer, routineLocal, saveRoutine, habitLocal, saveHabit, renderHabits,
   };
 })();

@@ -297,6 +297,25 @@
     .br-next { font-size: 12.5px; color: var(--sub); margin-top: 2px; }
     .ahead { font-size: 11px; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 0 4px; margin-left: 4px; }
     .due.soon { background: var(--accent-pale); color: var(--accent); font-weight: 600; }
+    /* 授業のマス目(2026-12-03) */
+    .gd-next { font-weight: 600; font-size: 15px; margin: 2px 0 2px; }
+    .gd-sum { font-size: 12.5px; }
+    .gd-legend { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 11.5px; margin: 6px 0 4px; }
+    .gd-legend .gc { margin: 0 0 0 6px; }
+    .gd-rows { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 3px; }
+    .gd-cells { display: flex; flex-wrap: wrap; gap: 3px; }
+    .gc { display: inline-block; width: 13px; height: 13px; border-radius: 3px; box-sizing: border-box;
+          border: 1.3px solid color-mix(in srgb, var(--sub) 55%, transparent); }
+    .gd-cells.small .gc { width: 8px; height: 8px; border-radius: 2px; border-width: 1px; }
+    .gc.learned { background: var(--accent); border-color: var(--accent); }
+    .gc.done { background: var(--income); border-color: var(--income); }
+    .gc.attended { border-color: var(--accent); background: linear-gradient(to top, var(--accent) 50%, transparent 50%); }
+    .gc.missed, .gc.late { border: 1.3px dashed var(--amber); }
+    .gc.skipped { background: var(--border); }
+    .gc.pending { outline: 1px dotted var(--sub); outline-offset: 1px; }
+    .gd-btns { display: flex; gap: 8px; margin-top: 6px; }
+    .gd-rev { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center;
+              font-size: 13.5px; padding: 6px 2px 0; }
     @media (prefers-reduced-motion: reduce) { .caret { transition: none; } }
     /* ルーティン(勉強タブ) */
     .rt-proj { font-size: 12px; color: var(--sub); margin: 8px 0 0; }
@@ -448,11 +467,11 @@
       <!-- 旧「ルーティン」(プロジェクトメモの # ルーティン)は 2026-11-11 に Opus のルーティーンへ移した(やることタブ) -->
     </section>
 
-    <!-- プロジェクト(進行中のプロジェクトの一番手前の項目。見るだけ) -->
+    <!-- プロジェクト(授業のマス目と復習待ち。出席・学習済みを付けられる。2026-12-03) -->
     <section id="tab-project" hidden>
       <div class="card">
         <div class="card-h"><h2 id="frontTitle">進行中のプロジェクト</h2><button class="help-btn" type="button" aria-label="説明" aria-expanded="false">?</button></div>
-        <p class="help" hidden>一番手前の項目の期日が近い順です。押すと、系列ごとの一番手前と次の項目が出ます。項目のチェックは PC のカンバン(前線)で。</p>
+        <p class="help" hidden>期限の近い順に、授業の回のマス目(大)と課題など(小)。押すと「次の授業」と復習待ちの回が開き、「出席」「学習済み」を付けられます(PC が確認なしで反映)。取り消しは PC のカンバンで。</p>
         <div id="frontList"></div>
       </div>
     </section>

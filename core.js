@@ -65,10 +65,13 @@
   // ルーティーン(2026-11-11。Opus のルーティーンタブ。PC の kanban/kanban/routine_core.py と同じ上限)
   const MAX_HABIT_COUNT = 99;
   const MAX_HABIT_BACK_DAYS = 62;
-  const KIND_LABELS = { entry: "日記", sleep: "睡眠", expense: "出費", income: "収入", photo: "写真", task: "タスク", memo: "メモ", study: "勉強時間", routine: "ルーティン", habit: "ルーティーン", review: "ふりかえり" };
-  const KIND_EMOJI = { entry: "📔", sleep: "🛏️", expense: "💸", income: "💰", photo: "📷", task: "✅", memo: "📝", study: "📚", routine: "🔁", habit: "🔁", review: "🧭" };
+  const KIND_LABELS = { entry: "日記", sleep: "睡眠", expense: "出費", income: "収入", photo: "写真", task: "タスク", memo: "メモ", study: "勉強時間", routine: "ルーティン", habit: "ルーティーン", review: "ふりかえり", front: "授業" };
+  const KIND_EMOJI = { entry: "📔", sleep: "🛏️", expense: "💸", income: "💰", photo: "📷", task: "✅", memo: "📝", study: "📚", routine: "🔁", habit: "🔁", review: "🧭", front: "🎓" };
   // 送り先のフォルダ(OneDrive の「アプリ/Diarium Pocket/」の中)
-  const FOLDER_FOR = { task: "tasks", memo: "memos", study: "study", routine: "routine", habit: "habits", review: "review" };
+  const FOLDER_FOR = { task: "tasks", memo: "memos", study: "study", routine: "routine", habit: "habits", review: "review", front: "front" };
+  // 授業の回の出席・学習済み(2026-12-03。PC の project/project_app/core/front_phone.py と同じ決まり)
+  const FRONT_ACTIONS = { attend: "出席", check: "学習済み", undo: "取り消し" };
+  const MAX_FRONT_ITEM = 400;
   // 週次レビューの改善案への反応(2026-11-27。PC の launcher/weekly_review/feedback.py と同じ)
   const REVIEW_STATUSES = { tried: "やってみた", unfit: "合わなかった", later: "まだ" };
   const MAX_REVIEW_PROPOSALS = 3;
@@ -150,6 +153,15 @@
       if (!data || !isValidDateStr(data.week_start) || new Date(`${data.week_start}T00:00:00`).getDay() !== 1) return "週の指定が正しくありません。";
       if (!Number.isInteger(data.index) || data.index < 0 || data.index >= MAX_REVIEW_PROPOSALS) return "改善案の指定が正しくありません。";
       if (!Object.prototype.hasOwnProperty.call(REVIEW_STATUSES, data.status)) return "反応の種類が正しくありません。";
+      return null;
+    }
+    if (kind === "front") {
+      // 授業の回: プロジェクトの ID・操作・項目の文字(PC から届いたマス目の full)・系列
+      if (!data || typeof data.project !== "string" || !data.project) return "プロジェクトが正しくありません。";
+      if (!Object.prototype.hasOwnProperty.call(FRONT_ACTIONS, data.action)) return "操作が正しくありません。";
+      const item = String(data.item || "").trim();
+      if (!item || item.length > MAX_FRONT_ITEM) return "項目が正しくありません。";
+      if (data.branch !== undefined && data.branch !== null && typeof data.branch !== "string") return "系列が正しくありません。";
       return null;
     }
     if (kind === "task") {
@@ -397,6 +409,11 @@
       const out = { project: clean.project, routine: String(clean.routine || "").trim(), date: clean.date };
       return { format: FORMAT, v: VERSION, id: id || newId(), kind, created_at: isoWithOffset(now), data: out };
     }
+    if (kind === "front") {
+      const out = { project: clean.project, action: clean.action, item: String(clean.item || "").trim(),
+        branch: typeof clean.branch === "string" ? clean.branch : "", label: String(clean.label || "").slice(0, 80) };
+      return { format: FORMAT, v: VERSION, id: id || newId(), kind, created_at: isoWithOffset(now), data: out };
+    }
     if (kind === "habit") {
       const out = { routine: clean.routine, count: clean.count, date: clean.date, title: String(clean.title || "").slice(0, 80) };
       return { format: FORMAT, v: VERSION, id: id || newId(), kind, created_at: isoWithOffset(now), data: out };
@@ -449,6 +466,9 @@
     if (record.kind === "routine") {
       return `${d.date.slice(5).replace("-", "/")} ${d.routine} をやった`;
     }
+    if (record.kind === "front") {
+      return `${d.label || d.item} を${FRONT_ACTIONS[d.action] || d.action}${d.action === "undo" ? "" : "に"}`;
+    }
     if (record.kind === "habit") {
       return `${d.date.slice(5).replace("-", "/")} ${d.title || "ルーティーン"} を ${d.count}回に`;
     }
@@ -461,7 +481,55 @@
     return `¥${d.amount.toLocaleString("ja-JP")} ${d.category}${d.memo ? `(${d.memo})` : ""}`;
   }
 
+  /**
+   * 授業のマス目(PC の grid)に、まだ PC に届いていないスマホの操作(local: [{id, project, action, item, at}])を
+   * 重ねて見せる(2026-12-03)。recordIds は PC が取り込み済みの ID。復習待ちの数と「次は」も数え直す。
+   */
+  function frontOverlay(grid, local, recordIds, todayStr) {
+    const g = JSON.parse(JSON.stringify(grid || { projects: [] }));
+    g.projects = Array.isArray(g.projects) ? g.projects : [];
+    const known = new Set(recordIds || []);
+    const t = todayStr || g.today || "";
+    (local || []).filter((r) => r && !known.has(r.id))
+      .sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")))
+      .forEach((r) => {
+        const pj = g.projects.find((p) => p.id === r.project);
+        if (!pj) return;
+        for (const row of pj.rows || []) {
+          if (row.kind !== "lecture") continue;
+          const c = (row.cells || []).find((x) => x.full === r.item);
+          if (!c) continue;
+          if (r.action === "attend") c.state = "attended";
+          else if (r.action === "check") c.state = "learned";
+          else if (r.action === "undo") c.state = c.state === "learned" ? "attended" : (c.date && c.date < t ? "missed" : "upcoming");
+          c.pending = true;
+          break;
+        }
+      });
+    let total = 0;
+    let best = null;
+    g.projects.forEach((pj) => {
+      let n = 0;
+      (pj.rows || []).forEach((row) => {
+        if (row.kind !== "lecture") return;
+        (row.cells || []).forEach((c) => {
+          if (c.state === "attended" || c.state === "missed") {
+            n += 1;
+            const key = c.date || "9999";
+            if (!best || key < best.key) best = { key, project: pj.short || pj.title, id: pj.id, no: c.no, date: c.date, text: c.text };
+          }
+        });
+      });
+      pj.review = n;
+      total += n;
+    });
+    g.review_total = total;
+    g.suggestion = best ? { project: best.project, id: best.id, no: best.no, date: best.date, text: best.text } : null;
+    return g;
+  }
+
   return {
+    FRONT_ACTIONS, MAX_FRONT_ITEM, frontOverlay,
     FORMAT, VERSION, MAX_TEXT_LENGTH, MAX_MEMO, MAX_AMOUNT, MOODS, EXPENSE_CATEGORIES, INCOME_CATEGORIES,
     EXPENSE_QUICK_AMOUNTS, INCOME_QUICK_AMOUNTS, SLEEP_QUALITY, KIND_LABELS, KIND_EMOJI,
     THEME_TAGS, PHOTO_MIMES, MAX_PHOTO_BYTES, MAX_TASK_TEXT, MAX_MEMO_TEXT, MAX_STUDY_MINUTES, STUDY_QUICK_MINUTES,
